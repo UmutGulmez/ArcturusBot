@@ -1,0 +1,25 @@
+[project]
+name = "arcturus-bot"
+version = "0.1.0"
+description = "Discord bot that records voice channels and transcribes them locally (Turkish and English)."
+readme = "README.md"
+requires-python = ">=3.12"
+# This is an application: exact dependency pins live in requirements.txt,
+# build tools in requirements-build.txt, dev tools in requirements-dev.txt.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["arcturus/vendor"]  # third-party code is kept byte-for-byte as reviewed
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["B904"]  # `raise ... from` is used where it matters; not enforced everywhere
+
+[tool.ruff.lint.isort]
+known-first-party = ["arcturus", "tests"]
