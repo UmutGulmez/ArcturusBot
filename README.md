@@ -109,7 +109,7 @@ to a DAVE problem; send me `bot.log`.
 
 Models run locally on the CPU through sherpa-onnx. The bot downloads them on
 start-up (Turkish always, English if you chose it). From source you can also run
-`python download_models.py [--lang tr|en|all]`. Files come from pinned Hugging Face
+`python tools/download_models.py [--lang tr|en|all]`. Files come from pinned Hugging Face
 commits and every file's SHA-256 is checked:
 
 | Language | Model | Files |
@@ -126,13 +126,13 @@ commits and every file's SHA-256 is checked:
 **From the command line:**
 
 ```powershell
-python transcribe_file.py recordings\name_20261208-011232.wav --lang tr
+python tools/transcribe_file.py recordings\name_20261208-011232.wav --lang tr
 ```
 
 It prints the text, the audio duration, the model load time and the processing time.
 A bare file name is also looked up in `recordings/`.
 
-**How audio is prepared** (`transcriber.py`): 48 kHz stereo 16-bit → float32 →
+**How audio is prepared** (`arcturus/stt/audio.py`, `arcturus/stt/transcriber.py`): 48 kHz stereo 16-bit → float32 →
 average the two channels → `scipy.signal.resample_poly` 1:3 → 16 kHz mono.
 For `tr`, the samples are then multiplied by **8**, the input gain the kulak model card
 specifies for its sherpa-onnx files. Whisper gets no gain.
@@ -188,7 +188,7 @@ The repo has a GitHub Actions workflow (`.github/workflows/build-windows.yml`) t
 builds the app on a Windows machine. It **only runs when you start it**:
 GitHub → **Actions** → **Build Windows app** → **Run workflow**.
 
-It installs the pinned dependencies, builds with PyInstaller (`ArcturusBot.spec`,
+It installs the pinned dependencies, runs the linter and tests, builds with PyInstaller (`packaging/ArcturusBot.spec`,
 one-folder build, no UPX), runs `ArcturusBot.exe --self-test`, reports the size, and
 uploads the app folder as a zip you download from the run page. Builds are kept for
 7 days. Models are not bundled; the app downloads them on first start.
@@ -198,27 +198,55 @@ A build takes roughly 5–8 minutes of the account's Actions allowance (private 
 ## Project layout
 
 ```
-bot.py               the bot
-transcriber.py       transcribe(audio, language) -> text
-live.py              live mode: buffers, sentence cuts, worker thread
-transcribe_file.py   command-line transcription of a WAV
-download_models.py   downloads and verifies the models
-firstrun.py          first-start questions: token (credential store), English model
-ArcturusBot.spec     PyInstaller build recipe
-requirements-build.txt  pinned build tools (PyInstaller)
-.github/workflows/   manual Windows build
-paths.py             app-folder-relative paths
-requirements.txt     pinned dependencies
-.env.example         template for optional settings (no token)
-voice_recv_dave/     vendored third-party code (see below)
-recordings/          /record output          (git-ignored)
-models/              downloaded models       (git-ignored)
-data/                per-user languages, English choice (git-ignored)
-transcripts/         live transcripts        (git-ignored)
+bot.py                      launcher: python bot.py (also the packaged app's entry point)
+arcturus/                   the application package
+  app.py                    start-up: arguments, logging, onboarding, run the client
+  config.py                 every path and .env setting
+  onboarding.py             first-start questions: token (credential store), English model
+  selftest.py               --self-test
+  storage.py, util.py, messages.py, logging_setup.py
+  voice/                    joining voice, DAVE, the /record recorder
+  stt/                      audio conversion, model files, the transcriber
+  live/                     live mode: buffers (sink), worker thread, session
+  discord_bot/              the client and the slash commands (commands/)
+  vendor/voice_recv_dave/   vendored third-party code, unmodified (see below)
+tools/                      download_models.py, transcribe_file.py
+tests/                      pytest suite (no network, Discord, token or models needed)
+packaging/ArcturusBot.spec  PyInstaller build recipe
+docs/ARCHITECTURE.md        how the pieces fit together, threads, design decisions
+.github/workflows/          manual Windows build
+pyproject.toml              project metadata, ruff and pytest settings
+requirements.txt            pinned runtime dependencies
+requirements-dev.txt        + pytest, ruff
+requirements-build.txt      PyInstaller
+.env.example                template for optional settings (no token)
+
+recordings/  models/  data/  transcripts/  bot.log     created at runtime (git-ignored)
 ```
 
-Paths are resolved relative to the app folder (next to `bot.py`, or next to the
-`.exe` once packaged), not the current working directory (see `paths.py`).
+Paths are resolved relative to the app folder (the repository root, or next to the
+`.exe` once packaged), not the current working directory (see `arcturus/config.py`).
+
+## Development
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest            # ~2 s; fakes stand in for Discord and the models
+ruff check . && ruff format .
+```
+
+- Code style and lint rules are in `pyproject.toml`; `arcturus/vendor/` is excluded.
+- Before changing pinned versions, read "Why each dependency" below.
+- Behavior that tests can't cover (a real voice call) still needs a manual check:
+  `/record`, `/start` and `/stop` in Discord.
+
+Build the app locally (on the OS you're building for):
+
+```bash
+pip install -r requirements-build.txt
+python -m PyInstaller --noconfirm --clean packaging/ArcturusBot.spec
+./dist/ArcturusBot/ArcturusBot --self-test      # ArcturusBot.exe on Windows
+```
 
 ## Why each dependency
 
@@ -239,18 +267,18 @@ Paths are resolved relative to the app folder (next to `bot.py`, or next to the
 - **sherpa-onnx 1.13.8**: runs both speech-to-text models on the CPU (ONNX Runtime).
 - **numpy**: audio arrays.
 - **scipy**: `resample_poly`, a proper anti-aliased 48 kHz → 16 kHz resampler.
-- **voice_recv_dave/** (vendored): decrypts received DAVE frames using discord.py's
+- **arcturus/vendor/voice_recv_dave/** (vendored): decrypts received DAVE frames using discord.py's
   own session, and keeps the reader alive on bad frames.
 
 Versions are pinned exactly because `voice_recv_dave` patches private internals of
 these versions. Upgrade them only together, and re-test a recording afterwards.
 
-## Where voice_recv_dave/ came from
+## Where arcturus/vendor/voice_recv_dave/ came from
 
-`voice_recv_dave/` is an unmodified copy of
+`arcturus/vendor/voice_recv_dave/` is an unmodified copy of
 https://github.com/omarthailand2231/voice-recv-dave at commit
 `bd6e5e956d0ce626e6f7da234890891cba3e9b87` (MIT license, kept in
-`voice_recv_dave/LICENSE`). `voice_recv_dave/VENDORED.md` lists the commit and the
+`arcturus/vendor/voice_recv_dave/LICENSE`). `arcturus/vendor/voice_recv_dave/VENDORED.md` lists the commit and the
 SHA-256 of each file. It's vendored instead of pip-installed so you run exactly the
 reviewed code, Windows needs no git, and PyInstaller bundles it like any local module.
 
@@ -263,11 +291,11 @@ reviewed code, Windows needs no git, and PyInstaller bundles it like any local m
    ```powershell
    git clone https://github.com/omarthailand2231/voice-recv-dave $env:TEMP\vrd
    git -C $env:TEMP\vrd checkout <commit>
-   copy $env:TEMP\vrd\voice_recv_dave\*.py voice_recv_dave\
-   copy $env:TEMP\vrd\LICENSE voice_recv_dave\LICENSE
+   copy $env:TEMP\vrd\voice_recv_dave\*.py arcturus\vendor\voice_recv_dave\
+   copy $env:TEMP\vrd\LICENSE arcturus\vendor\voice_recv_dave\LICENSE
    ```
-4. Update the commit and hashes in `voice_recv_dave/VENDORED.md`
-   (`Get-FileHash voice_recv_dave\* -Algorithm SHA256`).
+4. Update the commit and hashes in `arcturus/vendor/voice_recv_dave/VENDORED.md`
+   (`Get-FileHash arcturus\vendor\voice_recv_dave\* -Algorithm SHA256`).
 5. Check its `pyproject.toml` for new minimum versions and update `requirements.txt` to match.
    Note: its pyproject asks for `davey>=0.2.0`; we deliberately pin 0.1.7 (see above).
 6. Do a live `/record` and listen to the WAVs.
