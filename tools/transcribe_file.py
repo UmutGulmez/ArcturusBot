@@ -1,7 +1,7 @@
 """Transcribe a WAV file (e.g. one from recordings/) and print the result.
 
-    python transcribe_file.py recordings/name_20261208-011232.wav --lang tr
-    python transcribe_file.py name_20261208-011232.wav --lang en   # looks in recordings/ too
+python tools/transcribe_file.py recordings/name_20261208-011232.wav --lang tr
+python tools/transcribe_file.py name_20261208-011232.wav --lang en   # looks in recordings/ too
 """
 
 from __future__ import annotations
@@ -13,9 +13,9 @@ import time
 import wave
 from pathlib import Path
 
-from dotenv import load_dotenv
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # make `arcturus` importable
 
-from paths import ENV_FILE, RECORDINGS_DIR
+from arcturus.config import RECORDINGS_DIR, SttSettings, load_env_file  # noqa: E402
 
 
 def resolve(path_arg: str) -> Path:
@@ -34,9 +34,11 @@ def main() -> int:
     parser.add_argument("--lang", choices=["tr", "en"], default="tr", help="tr (default) or en")
     args = parser.parse_args()
 
-    load_dotenv(ENV_FILE)  # STT_THREADS / STT_PAD_MS, if set
     logging.basicConfig(level=logging.WARNING)
-    import transcriber  # after .env, so its settings apply
+    load_env_file()  # STT_THREADS / STT_PAD_MS, if set
+    from arcturus.stt import transcriber
+
+    transcriber.configure(SttSettings.from_env())
 
     path = resolve(args.wav)
     with wave.open(str(path), "rb") as w:
@@ -58,8 +60,10 @@ def main() -> int:
     print(f"language:        {args.lang}")
     print(f"audio duration:  {duration:.2f} s ({rate} Hz, {channels} ch)")
     print(f"model load:      {load_s:.2f} s")
-    print(f"processing time: {proc_s:.2f} s (real-time factor {proc_s / duration:.3f})" if duration
-          else f"processing time: {proc_s:.2f} s")
+    if duration:
+        print(f"processing time: {proc_s:.2f} s (real-time factor {proc_s / duration:.3f})")
+    else:
+        print(f"processing time: {proc_s:.2f} s")
     print(f"text:            {text if text else '(no speech recognized)'}")
     return 0
 

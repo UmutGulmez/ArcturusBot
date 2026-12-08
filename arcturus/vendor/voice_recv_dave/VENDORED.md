@@ -5,7 +5,8 @@ These files are a verbatim copy of third-party code. Do not edit them here.
 - Source: https://github.com/omarthailand2231/voice-recv-dave
 - Commit: `bd6e5e956d0ce626e6f7da234890891cba3e9b87` (2026-11-24, package version 0.1.0)
 - License: MIT (see `LICENSE` in this folder)
-- Copied: `voice_recv_dave/__init__.py`, `_helpers.py`, `_mix.py`, `_patch.py`, and `LICENSE`.
+- Copied into `arcturus/vendor/voice_recv_dave/` (moved there from the repo root on 2026-12-08;
+  file contents unchanged, hashes below still match): `__init__.py`, `_helpers.py`, `_mix.py`, `_patch.py`, and `LICENSE`.
   Tests, examples and CI files from the repo were not copied.
 - Reviewed 2026-12-08: no network, subprocess, eval/exec, env or file access
   (other than `TimeMixSink`'s own WAV writer, which this bot doesn't use).

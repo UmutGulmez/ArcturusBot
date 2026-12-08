@@ -1,30 +1,26 @@
-"""Download the speech-to-text models into models/ (next to the app).
+"""Model files: where they come from, and downloading + verifying them into models/.
 
 Every file comes from a pinned Hugging Face commit and is checked against a
 pinned SHA-256. Files that are already present and correct are skipped.
-
-The bot calls ensure() at startup (Turkish always, English only if enabled).
-It also works on its own:
-
-    python download_models.py            # Turkish + English
-    python download_models.py --lang tr  # one language
 """
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import sys
 import urllib.request
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable, List, NamedTuple
+from typing import NamedTuple
 
-from paths import MODELS_DIR
+from arcturus.config import MODELS_DIR
 
 KULAK_REPO = "ufakai/ufakzeka-kulak"
 KULAK_REV = "886194bb06f71460169cd741e1fd8ed515fd9d1c"
 WHISPER_REPO = "csukuangfj/sherpa-onnx-whisper-base.en"
 WHISPER_REV = "59eea950fc76df2453efb57e6c0fd334548e8ffe"
+
+CHUNK = 1 << 20
 
 
 class ModelFile(NamedTuple):
@@ -33,12 +29,17 @@ class ModelFile(NamedTuple):
     revision: str
     remote: str  # path inside the Hugging Face repo
     folder: str  # folder under models/
-    name: str    # local file name
+    name: str  # local file name
     sha256: str
-    size: int    # bytes, for the progress display and the size shown to the user
+    size: int  # bytes; for the progress display and the size shown to the user (0 = small/unknown)
+
+    @property
+    def url(self) -> str:
+        return f"https://huggingface.co/{self.repo}/resolve/{self.revision}/{self.remote}"
 
 
-FILES: List[ModelFile] = [
+# fmt: off
+FILES: list[ModelFile] = [
     # Turkish: ufakzeka-kulak, int8 TDT files for sherpa-onnx (hashes from the repo's SHA256SUMS).
     ModelFile("tr", KULAK_REPO, KULAK_REV, "sherpa-onnx-tdt/encoder.int8.onnx", "kulak-tdt-int8",
               "encoder.int8.onnx", "8b19aa33674fc55ef6a37f01569be19e1b7fed5057ec1bea483c19d3ef07e4ea", 37776818),
@@ -63,11 +64,10 @@ FILES: List[ModelFile] = [
     ModelFile("en", WHISPER_REPO, WHISPER_REV, "base.en-tokens.txt", "whisper-base.en-int8",
               "base.en-tokens.txt", "306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930", 835554),
 ]
+# fmt: on
 
-CHUNK = 1 << 20
 
-
-def files_for(languages: Iterable[str]) -> List[ModelFile]:
+def files_for(languages: Iterable[str]) -> list[ModelFile]:
     wanted = set(languages)
     return [f for f in FILES if f.language in wanted]
 
@@ -91,10 +91,7 @@ def _download(url: str, dest: Path, expected: str) -> None:
     with urllib.request.urlopen(request, timeout=60) as response, open(tmp, "wb") as out:
         total = int(response.headers.get("Content-Length") or 0)
         done = 0
-        while True:
-            block = response.read(CHUNK)
-            if not block:
-                break
+        while block := response.read(CHUNK):
             out.write(block)
             h.update(block)
             done += len(block)
@@ -108,36 +105,18 @@ def _download(url: str, dest: Path, expected: str) -> None:
     tmp.replace(dest)
 
 
-def ensure(languages: Iterable[str]) -> bool:
+def ensure(languages: Iterable[str], models_dir: Path = MODELS_DIR) -> bool:
     """Make sure the model files for `languages` are present and verified. Returns True on success."""
     failed = 0
     for f in files_for(languages):
-        dest = MODELS_DIR / f.folder / f.name
+        dest = models_dir / f.folder / f.name
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists() and sha256_of(dest) == f.sha256:
             continue
         print(f"Downloading {f.folder}/{f.name}")
-        url = f"https://huggingface.co/{f.repo}/resolve/{f.revision}/{f.remote}"
         try:
-            _download(url, dest, f.sha256)
+            _download(f.url, dest, f.sha256)
         except Exception as e:  # keep going so one failure doesn't hide the others
             failed += 1
             print(f"FAILED {f.folder}/{f.name}: {e}", file=sys.stderr)
     return failed == 0
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Download and verify the speech-to-text models.")
-    parser.add_argument("--lang", choices=["tr", "en", "all"], default="all")
-    args = parser.parse_args()
-    languages = ["tr", "en"] if args.lang == "all" else [args.lang]
-    print(f"Models folder: {MODELS_DIR}")
-    if not ensure(languages):
-        print("Some files failed. Run the script again.", file=sys.stderr)
-        return 1
-    print("All requested model files are present and verified.")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -1,4 +1,4 @@
-"""Start-up questions: the bot token and whether to install English.
+"""First-start questions: the bot token and whether to install English.
 
 - The token is stored in the operating system's credential store through `keyring`
   (Windows Credential Manager, macOS Keychain), never in the program folder.
@@ -9,23 +9,25 @@
 from __future__ import annotations
 
 import getpass
-import json
 import logging
-import os
 import sys
-from typing import Dict, List
+from typing import Any
 
 import keyring
 from keyring.errors import KeyringError, PasswordDeleteError
 
-import download_models
-from paths import DATA_DIR
+from arcturus.config import DATA_DIR
+from arcturus.stt import models
+from arcturus.util import read_json, write_json_atomic
 
-log = logging.getLogger("setup")
+log = logging.getLogger(__name__)
 
 KEYRING_SERVICE = "ArcturusBot"
 KEYRING_USER = "discord-bot-token"
 SETTINGS_FILE = DATA_DIR / "settings.json"
+
+YES = ("y", "yes", "e", "evet")
+NO = ("n", "no", "h", "hayir", "hayır")
 
 
 class SetupError(Exception):
@@ -56,7 +58,8 @@ def forget_token() -> None:
         log.warning("could not remove the stored token: %s", e)
 
 
-def _looks_like_token(token: str) -> bool:
+def looks_like_token(token: str) -> bool:
+    """Discord bot tokens are three dot-separated parts, well over 50 characters."""
     return len(token) >= 50 and token.count(".") == 2 and " " not in token
 
 
@@ -76,7 +79,7 @@ def get_token(reset: bool = False) -> str:
     print("Nothing will appear while you paste; that's normal.\n")
     for _ in range(3):
         token = getpass.getpass("Bot token: ").strip().strip('"').strip("'")
-        if _looks_like_token(token):
+        if looks_like_token(token):
             break
         print("That doesn't look like a bot token (three parts separated by dots). Try again.")
     else:
@@ -92,57 +95,45 @@ def get_token(reset: bool = False) -> str:
 # ------------------------------------------------------------------------- models
 
 
-def _load_settings() -> Dict:
+def _load_settings() -> dict[str, Any]:
     try:
-        with open(SETTINGS_FILE, encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return {}
+        return read_json(SETTINGS_FILE) or {}
     except Exception:
         log.exception("could not read %s; asking again", SETTINGS_FILE)
         return {}
 
 
-def _save_settings(settings: Dict) -> None:
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = SETTINGS_FILE.with_suffix(".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=1, sort_keys=True)
-    os.replace(tmp, SETTINGS_FILE)
-
-
-def _ask_yes_no(question: str, default: bool = False) -> bool:
+def ask_yes_no(question: str, default: bool = False) -> bool:
     hint = "[Y/n]" if default else "[y/N]"
     while True:
         answer = input(f"{question} {hint} ").strip().lower()
         if not answer:
             return default
-        if answer in ("y", "yes", "e", "evet"):
+        if answer in YES:
             return True
-        if answer in ("n", "no", "h", "hayir", "hayır"):
+        if answer in NO:
             return False
         print("Please answer y or n.")
 
 
-def setup_models(ask_again: bool = False) -> List[str]:
+def setup_models(ask_again: bool = False) -> list[str]:
     """Install the models and return the enabled languages ("tr" always first)."""
     settings = _load_settings()
     if ask_again or "english" not in settings:
         if interactive():
-            size = download_models.download_size_mb("en")
+            size = models.download_size_mb("en")
             print("\nTurkish speech-to-text is always installed.")
-            settings["english"] = _ask_yes_no(
-                f"Also install English speech-to-text? (downloads about {size} MB)")
-            _save_settings(settings)
+            settings["english"] = ask_yes_no(f"Also install English speech-to-text? (downloads about {size} MB)")
+            write_json_atomic(SETTINGS_FILE, settings)
         else:
             settings.setdefault("english", False)
             log.info("not asking about English (no terminal); English stays off. Use --setup to change.")
 
     languages = ["tr"] + (["en"] if settings.get("english") else [])
     log.info("checking model files for: %s", ", ".join(languages))
-    if not download_models.ensure(["tr"]):
+    if not models.ensure(["tr"]):
         raise SetupError("The Turkish model could not be downloaded. Check the internet connection and start again.")
-    if "en" in languages and not download_models.ensure(["en"]):
+    if "en" in languages and not models.ensure(["en"]):
         log.error("the English model could not be downloaded; English is disabled for this run")
         languages = ["tr"]
     return languages
