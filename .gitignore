@@ -1,0 +1,22 @@
+# Secrets
+.env
+
+# Output and local data
+recordings/
+bot.log
+models/
+data/
+transcripts/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# PyInstaller output
+build/
+dist/
+
+# macOS
+.DS_Store

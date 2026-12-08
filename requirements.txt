@@ -1,0 +1,20 @@
+# Pinned on purpose: voice_recv_dave/ patches private internals of these exact versions.
+# Upgrade only together, and re-test a live recording afterwards.
+discord.py[voice]==2.7.1
+discord-ext-voice-recv==0.5.2a179
+# davey must stay on 0.1.x with discord.py 2.7.1: davey 0.2.0 requires callers to run
+# prepare_transition()/execute_transition(), which discord.py 2.7.1 never does, so the
+# DAVE session never becomes ready and nothing can be decrypted.
+davey==0.1.7
+PyNaCl==1.5.0
+python-dotenv==1.2.4
+# Stores the bot token in the OS credential store (Windows Credential Manager / macOS Keychain).
+keyring==25.7.0
+
+# Speech-to-text (local, CPU).
+# sherpa-onnx stays at 1.13.8: the ufakzeka-kulak model card validated its files and the
+# input gain of 8 on 1.13.8. sherpa-onnx 2.0.0 changed the NeMo feature front end
+# (k2-fsa/sherpa-onnx PR 3999), which the gain works around; 2.0 is unmeasured with kulak.
+sherpa-onnx==1.13.8
+numpy==2.5.5
+scipy==1.18.1
