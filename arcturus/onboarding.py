@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import getpass
 import logging
 import sys
 from typing import Any
@@ -16,6 +15,7 @@ from typing import Any
 import keyring
 from keyring.errors import KeyringError, PasswordDeleteError
 
+from arcturus import ui
 from arcturus.config import DATA_DIR
 from arcturus.stt import models
 from arcturus.util import read_json, write_json_atomic
@@ -68,27 +68,29 @@ def get_token(reset: bool = False) -> str:
     if reset:
         forget_token()
     token = stored_token()
+    store = keyring.get_keyring().name
     if token:
-        log.info("using the bot token from the %s credential store", keyring.get_keyring().name)
+        log.info("using the bot token from the %s credential store", store)
+        ui.ok(f"Bot token found {ui.dim('(' + store + ')')}")
         return token
     if not interactive():
         raise SetupError("No bot token is stored yet. Start the bot once in a terminal window to enter it.")
 
-    print("\nNo Discord bot token is stored on this computer yet.")
-    print("Paste it below (Developer Portal -> your app -> Bot -> Reset Token).")
-    print("Nothing will appear while you paste; that's normal.\n")
+    ui.warn("No Discord bot token is stored on this computer yet.")
+    ui.note("Developer Portal -> your app -> Bot -> Reset Token, then paste it below.")
+    ui.note("Nothing appears while you paste; that's normal.")
     for _ in range(3):
-        token = getpass.getpass("Bot token: ").strip().strip('"').strip("'")
+        token = ui.ask_secret("Bot token").strip().strip('"').strip("'")
         if looks_like_token(token):
             break
-        print("That doesn't look like a bot token (three parts separated by dots). Try again.")
+        ui.fail("That doesn't look like a bot token (three parts separated by dots). Try again.")
     else:
         raise SetupError("No valid token entered.")
     try:
         keyring.set_password(KEYRING_SERVICE, KEYRING_USER, token)
     except KeyringError as e:
         raise SetupError(f"Can't save the token to the system credential store: {e}") from e
-    print(f"Token saved in the {keyring.get_keyring().name} credential store (not in the program folder).\n")
+    ui.ok(f"Token saved in the {store} credential store {ui.dim('(not in the program folder)')}")
     return token
 
 
@@ -103,17 +105,22 @@ def _load_settings() -> dict[str, Any]:
         return {}
 
 
-def ask_yes_no(question: str, default: bool = False) -> bool:
-    hint = "[Y/n]" if default else "[y/N]"
-    while True:
-        answer = input(f"{question} {hint} ").strip().lower()
-        if not answer:
-            return default
-        if answer in YES:
+LANGUAGE_NAMES = {"tr": "Turkish", "en": "English"}
+
+
+def _install(language: str) -> bool:
+    """Check (and if needed download) one language's model, with a status line."""
+    name = LANGUAGE_NAMES[language]
+    with ui.Status(f"Checking the {name} speech model") as status:
+
+        def progress(f: models.ModelFile, done: int, total: int) -> None:
+            status.update(f"Downloading the {name} model {ui.dim(f.name)}  {ui.progress_bar(done, total or f.size)}")
+
+        if models.ensure([language], on_progress=progress):
+            status.succeed(f"{name} speech model ready")
             return True
-        if answer in NO:
-            return False
-        print("Please answer y or n.")
+        status.failed(f"{name} speech model could not be downloaded {ui.dim('(details in bot.log)')}")
+        return False
 
 
 def setup_models(ask_again: bool = False) -> list[str]:
@@ -122,8 +129,10 @@ def setup_models(ask_again: bool = False) -> list[str]:
     if ask_again or "english" not in settings:
         if interactive():
             size = models.download_size_mb("en")
-            print("\nTurkish speech-to-text is always installed.")
-            settings["english"] = ask_yes_no(f"Also install English speech-to-text? (downloads about {size} MB)")
+            ui.note("Turkish speech-to-text is always installed.")
+            settings["english"] = ui.ask_yes_no(
+                f"Also install English speech-to-text? ({size} MB download)", yes=YES, no=NO
+            )
             write_json_atomic(SETTINGS_FILE, settings)
         else:
             settings.setdefault("english", False)
@@ -131,9 +140,9 @@ def setup_models(ask_again: bool = False) -> list[str]:
 
     languages = ["tr"] + (["en"] if settings.get("english") else [])
     log.info("checking model files for: %s", ", ".join(languages))
-    if not models.ensure(["tr"]):
+    if not _install("tr"):
         raise SetupError("The Turkish model could not be downloaded. Check the internet connection and start again.")
-    if "en" in languages and not models.ensure(["en"]):
+    if "en" in languages and not _install("en"):
         log.error("the English model could not be downloaded; English is disabled for this run")
         languages = ["tr"]
     return languages

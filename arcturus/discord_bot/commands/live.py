@@ -9,6 +9,7 @@ import discord
 from discord import app_commands
 
 from arcturus.discord_bot import speech
+from arcturus.discord_bot.client import send_session_summary
 from arcturus.discord_bot.commands._common import announce_in_voice_chat, bot_of
 from arcturus.live import LiveSession
 from arcturus.messages import NO_MENTIONS
@@ -108,5 +109,7 @@ async def stop(interaction: discord.Interaction) -> None:
         return
     await interaction.response.send_message("⏹️ Stopping: transcribing what's still buffered, then leaving…")
     finished = await bot.end_live("stop")
-    summary = (finished.summary if finished else "") or "⏹️ Live transcription ended."
-    await interaction.followup.send(summary, allowed_mentions=NO_MENTIONS)
+    if finished is None or not finished.summary:
+        await interaction.followup.send("⏹️ Live transcription ended.", allowed_mentions=NO_MENTIONS)
+        return
+    await send_session_summary(interaction.followup.send, finished)

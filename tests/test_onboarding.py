@@ -19,7 +19,7 @@ def keyring_memory(monkeypatch):
 @pytest.fixture
 def no_downloads(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(onboarding.models, "ensure", lambda langs: calls.append(list(langs)) or True)
+    monkeypatch.setattr(onboarding.models, "ensure", lambda langs, **kw: calls.append(list(langs)) or True)
     monkeypatch.setattr(onboarding, "SETTINGS_FILE", tmp_path / "settings.json")
     monkeypatch.setattr(onboarding, "interactive", lambda: True)
     return calls
@@ -39,9 +39,9 @@ def test_token_format_check():
 def test_token_is_asked_once_then_stored(monkeypatch, keyring_memory):
     monkeypatch.setattr(onboarding, "interactive", lambda: True)
     typed = iter(["nope", f'"{TOKEN}"'])
-    monkeypatch.setattr(onboarding.getpass, "getpass", lambda prompt="": next(typed))
+    monkeypatch.setattr(onboarding.ui.getpass, "getpass", lambda prompt="": next(typed))
     assert onboarding.get_token() == TOKEN
-    monkeypatch.setattr(onboarding.getpass, "getpass", lambda prompt="": pytest.fail("asked again"))
+    monkeypatch.setattr(onboarding.ui.getpass, "getpass", lambda prompt="": pytest.fail("asked again"))
     assert onboarding.get_token() == TOKEN
     onboarding.forget_token()
     assert onboarding.stored_token() == ""
@@ -70,6 +70,6 @@ def test_without_a_terminal_english_stays_off(monkeypatch, no_downloads):
 
 def test_failed_turkish_download_stops_start_up(monkeypatch, no_downloads):
     answers(monkeypatch, "n")
-    monkeypatch.setattr(onboarding.models, "ensure", lambda langs: False)
+    monkeypatch.setattr(onboarding.models, "ensure", lambda langs, **kw: False)
     with pytest.raises(onboarding.SetupError):
         onboarding.setup_models()

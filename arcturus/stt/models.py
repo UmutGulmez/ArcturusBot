@@ -7,9 +7,10 @@ pinned SHA-256. Files that are already present and correct are skipped.
 from __future__ import annotations
 
 import hashlib
+import logging
 import sys
 import urllib.request
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -21,6 +22,8 @@ WHISPER_REPO = "csukuangfj/sherpa-onnx-whisper-base.en"
 WHISPER_REV = "59eea950fc76df2453efb57e6c0fd334548e8ffe"
 
 CHUNK = 1 << 20
+
+log = logging.getLogger(__name__)
 
 
 class ModelFile(NamedTuple):
@@ -37,6 +40,8 @@ class ModelFile(NamedTuple):
     def url(self) -> str:
         return f"https://huggingface.co/{self.repo}/resolve/{self.revision}/{self.remote}"
 
+
+ProgressFn = Callable[["ModelFile", int, int], None]
 
 # fmt: off
 FILES: list[ModelFile] = [
@@ -84,7 +89,7 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def _download(url: str, dest: Path, expected: str) -> None:
+def _download(url: str, dest: Path, expected: str, on_progress: Callable[[int, int], None] | None = None) -> None:
     tmp = dest.with_name(dest.name + ".part")
     h = hashlib.sha256()
     request = urllib.request.Request(url, headers={"User-Agent": "model-downloader"})
@@ -95,9 +100,11 @@ def _download(url: str, dest: Path, expected: str) -> None:
             out.write(block)
             h.update(block)
             done += len(block)
-            if total > CHUNK:
+            if on_progress is not None:
+                on_progress(done, total)
+            elif total > CHUNK:
                 print(f"\r  {done / 1e6:7.1f} / {total / 1e6:.1f} MB", end="", flush=True)
-    if total > CHUNK:
+    if on_progress is None and total > CHUNK:
         print()
     if h.hexdigest() != expected:
         tmp.unlink(missing_ok=True)
@@ -105,18 +112,31 @@ def _download(url: str, dest: Path, expected: str) -> None:
     tmp.replace(dest)
 
 
-def ensure(languages: Iterable[str], models_dir: Path = MODELS_DIR) -> bool:
-    """Make sure the model files for `languages` are present and verified. Returns True on success."""
+def ensure(
+    languages: Iterable[str],
+    models_dir: Path = MODELS_DIR,
+    on_progress: ProgressFn | None = None,
+) -> bool:
+    """Make sure the model files for `languages` are present and verified. Returns True on success.
+
+    Without `on_progress` it prints plain progress lines (for tools/download_models.py).
+    With it, it prints nothing and calls `on_progress(file, done_bytes, total_bytes)` while
+    downloading; failures are logged.
+    """
     failed = 0
     for f in files_for(languages):
         dest = models_dir / f.folder / f.name
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists() and sha256_of(dest) == f.sha256:
             continue
-        print(f"Downloading {f.folder}/{f.name}")
+        if on_progress is None:
+            print(f"Downloading {f.folder}/{f.name}")
+        report = (lambda done, total, f=f: on_progress(f, done, total)) if on_progress else None
         try:
-            _download(f.url, dest, f.sha256)
+            _download(f.url, dest, f.sha256, report)
         except Exception as e:  # keep going so one failure doesn't hide the others
             failed += 1
-            print(f"FAILED {f.folder}/{f.name}: {e}", file=sys.stderr)
+            log.warning("could not download %s/%s: %s", f.folder, f.name, e)
+            if on_progress is None:
+                print(f"FAILED {f.folder}/{f.name}: {e}", file=sys.stderr)
     return failed == 0

@@ -9,7 +9,7 @@ import sys
 
 import discord
 
-from arcturus import onboarding, selftest
+from arcturus import onboarding, selftest, ui
 from arcturus.config import ENV_FILE, LOG_FILE, RECORDINGS_DIR, Settings, load_env_file
 from arcturus.logging_setup import setup_logging
 from arcturus.vendor import voice_recv_dave
@@ -17,12 +17,15 @@ from arcturus.voice.connection import load_opus_on_macos
 
 log = logging.getLogger(__name__)
 
+COMMANDS = "/record  /start  /stop  /language"
+
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Discord voice recording and transcription bot.")
     parser.add_argument("--reset-token", action="store_true", help="forget the stored bot token and ask again")
     parser.add_argument("--setup", action="store_true", help="ask again whether to install English")
     parser.add_argument("--self-test", action="store_true", help="check that the app is complete, then exit")
+    parser.add_argument("--verbose", action="store_true", help="show the full log in the console (bot.log has it)")
     return parser.parse_args(argv)
 
 
@@ -31,7 +34,22 @@ def main(argv: list[str] | None = None) -> None:
     if args.self_test:
         sys.exit(selftest.run())
 
-    setup_logging(LOG_FILE)
+    ui.init()
+    setup_logging(LOG_FILE, verbose=args.verbose)
+    ui.banner()
+    try:
+        code = run(args)
+    except (KeyboardInterrupt, EOFError):
+        print()
+        ui.note("Cancelled.")
+        code = 1
+    if code:
+        ui.pause_if_double_clicked()
+    sys.exit(code)
+
+
+def run(args: argparse.Namespace) -> int:
+    """Everything after the banner. Returns the process exit code."""
     load_opus_on_macos()
     load_env_file()  # optional settings only; the token is never read from files
     if os.getenv("DISCORD_TOKEN"):
@@ -56,24 +74,41 @@ def main(argv: list[str] | None = None) -> None:
             log.error("speech-to-text disabled (import failed: %r); /record still works", speech.IMPORT_ERROR)
     except onboarding.SetupError as e:
         log.error("%s", e)
-        sys.exit(1)
-    except (KeyboardInterrupt, EOFError):
-        print("\nCancelled.")
-        sys.exit(1)
+        ui.fail(str(e))
+        return 1
 
     installed = voice_recv_dave.install()
     log.info("voice_recv_dave installed: %s; recordings go to %s", installed, RECORDINGS_DIR)
     if not installed:
-        log.error("davey is not installed, so DAVE audio cannot be decrypted. Run: pip install -r requirements.txt")
-        sys.exit(1)
+        ui.fail("davey is not installed, so encrypted voice can't be received. Run: pip install -r requirements.txt")
+        return 1
 
     from arcturus.discord_bot import ArcturusBot
 
-    bot = ArcturusBot(settings, enabled_languages)
-    try:
-        # log_handler=None: keep our logging setup. The token is never logged.
-        bot.run(token, log_handler=None)
-    except discord.LoginFailure:
-        onboarding.forget_token()
-        log.error("Discord rejected the bot token. It was removed; start the bot again to enter a new one.")
-        sys.exit(1)
+    status = ui.Status("Connecting to Discord")
+
+    def ready(bot: ArcturusBot) -> None:
+        status.succeed(f"Online as {ui.bold(str(bot.user))}")
+        print()
+        print(f"  {ui.bold(ui.green('Ready!'))} In Discord, use {ui.cyan(COMMANDS)}")
+        ui.note("Logs are in bot.log. Press Ctrl+C to stop the bot.")
+        print()
+
+    bot = ArcturusBot(settings, enabled_languages, on_first_ready=ready)
+    with status:
+        try:
+            # log_handler=None: keep our logging setup. The token is never logged.
+            bot.run(token, log_handler=None)
+        except discord.LoginFailure:
+            onboarding.forget_token()
+            log.error("Discord rejected the bot token; it was removed")
+            status.failed("Discord rejected the bot token")
+            ui.note("It was removed from this computer. Start the bot again to enter a new one.")
+            return 1
+        except Exception as e:
+            log.exception("could not run the bot")
+            status.failed(f"Couldn't connect to Discord: {e}")
+            return 1
+        status.failed("Stopped before connecting")  # no-op if already online
+    ui.note("Bot stopped.")
+    return 0

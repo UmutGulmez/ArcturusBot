@@ -16,8 +16,8 @@ Output: 48 kHz, stereo, 16-bit PCM WAV, named `<username>_<YYYYmmdd-HHMMSS>.wav`
    - Privileged Gateway Intents: none needed. Leave them off.
 3. **OAuth2 → URL Generator**:
    - Scopes: `bot` and `applications.commands`
-   - Bot permissions: **View Channels**, **Send Messages**, **Connect**
-     (permissions integer `1051648`)
+   - Bot permissions: **View Channels**, **Send Messages**, **Attach Files**, **Connect**
+     (permissions integer `1084416`)
    - Open the generated URL and add the bot to your server.
 
 The bot must not be **server-deafened**: Discord sends no audio to a deafened bot.
@@ -80,11 +80,18 @@ python bot.py          # or double-click ArcturusBot.exe
 
 Models download into `models/` next to the app and are checked by SHA-256.
 
+The console shows a short, friendly start-up (✔ lines, spinners, a progress bar for
+downloads) and then **Ready!**. Details go to `bot.log`; add `--verbose` to see them in the
+console too. If start-up fails in the packaged app, the window waits for Enter so the
+message can be read. Colors and animation switch off when there's no terminal or
+`NO_COLOR` is set.
+
 | Start option | What it does |
 |---|---|
 | `--reset-token` | Forget the stored token and ask for a new one |
 | `--setup` | Ask again whether to install English |
 | `--self-test` | Check that the app is complete (no token or network needed), then exit |
+| `--verbose` | Show the full log in the console (it's always in `bot.log`) |
 
 For example: `ArcturusBot.exe --setup` or `python bot.py --reset-token`.
 If Discord rejects the token, the bot removes it and asks for a new one on the next start.
@@ -154,7 +161,9 @@ Audio cut tightly around the speech can come out without capitals or punctuation
 - `/start` joins your voice channel, announces that it is being transcribed (in the
   channel where you ran it and in the voice channel's chat), and posts each sentence
   as `name: text` in the channel where `/start` was used, with mentions disabled.
-- `/stop` transcribes what's still buffered, leaves, and posts a summary.
+- `/stop` transcribes what's still buffered, leaves, and posts a summary with the
+  transcript `.txt` attached (if anything was transcribed). Without the Attach Files
+  permission the summary is still posted, with a note.
 - Each line is also appended to `transcripts/<voice channel>_<start time>.txt` as
   `[HH:MM:SS] name: text` (time the sentence started).
 - Each person's language comes from `/language` (default `tr`).

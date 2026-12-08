@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 
 import discord
 from discord import app_commands
@@ -19,6 +20,25 @@ log = logging.getLogger(__name__)
 LANGUAGES_FILE = DATA_DIR / "languages.json"
 
 
+async def send_session_summary(send: Callable[..., Awaitable[object]], session: LiveSession) -> None:
+    """Post the end-of-session summary with the transcript file attached (if anything was transcribed).
+
+    If Discord refuses the attachment (e.g. no Attach Files permission), the summary is
+    still posted, with a note.
+    """
+    path = session.transcript_path
+    if not (session.stats["lines"] and path.is_file()):
+        await send(session.summary, allowed_mentions=NO_MENTIONS)
+        return
+    try:
+        await send(session.summary, file=discord.File(path, filename=path.name), allowed_mentions=NO_MENTIONS)
+    except discord.HTTPException as e:
+        log.warning("could not attach %s: %s", path.name, e)
+        await send(
+            f"{session.summary}\n(Couldn't attach the transcript file: {e.text or e})", allowed_mentions=NO_MENTIONS
+        )
+
+
 class ArcturusBot(discord.Client):
     """Holds what the commands share.
 
@@ -26,8 +46,14 @@ class ArcturusBot(discord.Client):
     `voice_lock`. `enabled_languages` lists the models installed on this computer.
     """
 
-    def __init__(self, settings: Settings, enabled_languages: list[str]) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        enabled_languages: list[str],
+        on_first_ready: Callable[[ArcturusBot], None] | None = None,
+    ) -> None:
         super().__init__(intents=discord.Intents.default())
+        self._on_first_ready = on_first_ready
         self.settings = settings
         self.enabled_languages = enabled_languages
         self.tree = app_commands.CommandTree(self)
@@ -58,6 +84,9 @@ class ArcturusBot(discord.Client):
 
     async def on_ready(self) -> None:
         log.info("logged in as %s (%s)", self.user, getattr(self.user, "id", "?"))
+        if self._on_first_ready is not None:  # on_ready also fires after reconnects; report once
+            callback, self._on_first_ready = self._on_first_ready, None
+            callback(self)
 
     # -- shared helpers for the commands --
 
@@ -90,7 +119,7 @@ class ArcturusBot(discord.Client):
             )
             if reason != "stop":  # /stop posts its own reply; otherwise tell the channel here
                 try:
-                    await session.text_channel.send(session.summary, allowed_mentions=NO_MENTIONS)
+                    await send_session_summary(session.text_channel.send, session)
                 except discord.HTTPException as e:
                     log.warning("could not post the end-of-session message: %s", e)
         return session
