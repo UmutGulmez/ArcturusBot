@@ -1,9 +1,23 @@
-# Builds the Windows app. Runs ONLY when started by hand:
-# GitHub -> Actions -> "Build Windows app" -> Run workflow.
+# Builds the Windows app, and optionally publishes it as a GitHub release.
+# Runs ONLY when started by hand: GitHub -> Actions -> "Build Windows app" -> Run workflow.
+#
+#   version  empty = the version in arcturus/__init__.py; or e.g. 0.2.0
+#   release  off = temporary artifact (7 days); on = also tag vX.Y.Z and publish a release
 name: Build Windows app
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 0.2.0 (leave empty to use the version in the code)"
+        required: false
+        default: ""
+        type: string
+      release:
+        description: "Publish as a GitHub release (creates tag vX.Y.Z)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -12,6 +26,9 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact: ${{ steps.version.outputs.artifact }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -24,6 +41,27 @@ jobs:
             requirements-dev.txt
             requirements-build.txt
 
+      # Before spending build minutes: valid version, and not already released.
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          PUBLISH: ${{ inputs.release }}
+        run: |
+          $v = "$env:INPUT_VERSION".Trim().TrimStart('v')  # unset when empty on Windows
+          if (-not $v) { $v = (python -c "import arcturus; print(arcturus.__version__)").Trim() }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { Write-Error "Version must look like 1.2.3 (got '$v')"; exit 1 }
+          if ($env:PUBLISH -eq 'true') {
+            git ls-remote --exit-code --tags origin "refs/tags/v$v" | Out-Null
+            if ($LASTEXITCODE -eq 0) { Write-Error "Release v$v already exists. Run again with a new version."; exit 1 }
+            $global:LASTEXITCODE = 0
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "artifact=ArcturusBot-windows-x64-v$v-build${{ github.run_number }}" >> $env:GITHUB_OUTPUT
+          $what = if ($env:PUBLISH -eq 'true') { 'build + release' } else { 'build only (artifact)' }
+          "Version **$v**, $what" >> $env:GITHUB_STEP_SUMMARY
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -33,6 +71,11 @@ jobs:
         run: |
           ruff check .
           python -m pytest
+
+      - name: Stamp version into the app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: python packaging/stamp_version.py $env:VERSION
 
       - name: Build
         run: python -m PyInstaller --noconfirm --clean packaging/ArcturusBot.spec
@@ -46,7 +89,16 @@ jobs:
           Copy-Item arcturus/vendor/voice_recv_dave/LICENSE "$out/licenses/voice-recv-dave-LICENSE.txt"
 
       - name: Self-test the built app
-        run: dist\ArcturusBot\ArcturusBot.exe --self-test
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dist\ArcturusBot\ArcturusBot.exe --self-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $reported = (dist\ArcturusBot\ArcturusBot.exe --version | Out-String).Trim()
+          if ($reported -ne "ArcturusBot $env:VERSION") {
+            Write-Error "The app reports '$reported', expected 'ArcturusBot $env:VERSION'"; exit 1
+          }
 
       - name: Report size
         shell: pwsh
@@ -56,6 +108,36 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ArcturusBot-windows-x64-${{ github.run_number }}
+          name: ${{ steps.version.outputs.artifact }}
           path: dist/ArcturusBot
           retention-days: 7
+
+  # Only when "release" was ticked, and only after the build and all its checks passed.
+  # The only job allowed to write to the repo (to create the tag and the release).
+  release:
+    if: ${{ inputs.release }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: ArcturusBot
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          zip_name="ArcturusBot-windows-x64-v${VERSION}.zip"
+          zip -qr "$zip_name" ArcturusBot
+          gh release create "v${VERSION}" "$zip_name" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "ArcturusBot v${VERSION}" \
+            --notes "Windows x64. Unzip anywhere and run ArcturusBot.exe. On first start it asks for the bot token and downloads the speech models." \
+            --generate-notes
+          echo "Published [v${VERSION}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${VERSION})" >> "$GITHUB_STEP_SUMMARY"

@@ -92,6 +92,7 @@ message can be read. Colors and animation switch off when there's no terminal or
 | `--setup` | Ask again whether to install English |
 | `--self-test` | Check that the app is complete (no token or network needed), then exit |
 | `--verbose` | Show the full log in the console (it's always in `bot.log`) |
+| `--version` | Print the app version and exit |
 
 For example: `ArcturusBot.exe --setup` or `python bot.py --reset-token`.
 If Discord rejects the token, the bot removes it and asks for a new one on the next start.
@@ -195,14 +196,29 @@ time, queue delay and cut reason are logged in `bot.log`.
 
 The repo has a GitHub Actions workflow (`.github/workflows/build-windows.yml`) that
 builds the app on a Windows machine. It **only runs when you start it**:
-GitHub → **Actions** → **Build Windows app** → **Run workflow**.
+GitHub → **Actions** → **Build Windows app** → **Run workflow**, which asks for:
 
-It installs the pinned dependencies, runs the linter and tests, builds with PyInstaller (`packaging/ArcturusBot.spec`,
-one-folder build, no UPX), runs `ArcturusBot.exe --self-test`, reports the size, and
-uploads the app folder as a zip you download from the run page. Builds are kept for
-7 days. Models are not bundled; the app downloads them on first start.
+| Field | Meaning |
+|---|---|
+| **version** | e.g. `0.2.0`. Leave empty to use the version in `arcturus/__init__.py`. |
+| **publish as release** | Off: build only. On: also publish a GitHub release. |
 
-A build takes roughly 5–8 minutes of the account's Actions allowance (private repo).
+Every run: checks the version (and that it isn't released yet, if publishing), runs the
+linter and tests, writes the version into the app, builds with PyInstaller
+(`packaging/ArcturusBot.spec`, one-folder, no UPX), runs `ArcturusBot.exe --self-test`
+and checks `ArcturusBot.exe --version`, reports the size, and uploads the app as an
+**artifact** (download it from the run page; kept 7 days).
+
+With **publish as release** on, a second job then creates tag `vX.Y.Z` and a release
+named "ArcturusBot vX.Y.Z" with `ArcturusBot-windows-x64-vX.Y.Z.zip` attached and notes
+generated from the commits. Releases are permanent and listed under **Releases**; in a
+private repo only people with access can see them. Only this job may write to the repo.
+
+Tip: when you release a new version, also set it in `arcturus/__init__.py` and
+`pyproject.toml` (a test checks they match), so the code and the tag agree.
+
+Models are not bundled; the app downloads them on first start. A build takes roughly
+5–8 minutes of the account's Actions allowance (private repo); the release job about 1 more.
 
 ## Project layout
 
@@ -221,7 +237,7 @@ arcturus/                   the application package
   vendor/voice_recv_dave/   vendored third-party code, unmodified (see below)
 tools/                      download_models.py, transcribe_file.py
 tests/                      pytest suite (no network, Discord, token or models needed)
-packaging/ArcturusBot.spec  PyInstaller build recipe
+packaging/                  PyInstaller build recipe (ArcturusBot.spec), stamp_version.py
 docs/ARCHITECTURE.md        how the pieces fit together, threads, design decisions
 .github/workflows/          manual Windows build
 pyproject.toml              project metadata, ruff and pytest settings

@@ -9,7 +9,7 @@ import sys
 
 import discord
 
-from arcturus import onboarding, selftest, ui
+from arcturus import __version__, onboarding, selftest, ui
 from arcturus.config import ENV_FILE, LOG_FILE, RECORDINGS_DIR, Settings, load_env_file
 from arcturus.logging_setup import setup_logging
 from arcturus.vendor import voice_recv_dave
@@ -26,6 +26,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--setup", action="store_true", help="ask again whether to install English")
     parser.add_argument("--self-test", action="store_true", help="check that the app is complete, then exit")
     parser.add_argument("--verbose", action="store_true", help="show the full log in the console (bot.log has it)")
+    parser.add_argument("--version", action="version", version=f"ArcturusBot {__version__}")
     return parser.parse_args(argv)
 
 
